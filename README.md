@@ -1,8 +1,10 @@
 # Geometry Tool
 
-An interactive C++17 calculator for plane geometry, originally written for the Introduction to Programming course at Sofia University.
+A C++17 command-line calculator for plane geometry. Its 13 operations cover lines, triangles, quadrilaterals and parabolas. I built the [single-file program](Geometry-Tool-Project.cpp) for the Introduction to Programming course at Sofia University.
 
-## Build and try it
+## Build and run
+
+Use a C++17 compiler and the standard library. Run the following commands from the repository root.
 
 ```sh
 c++ -std=c++17 -Wall -Wextra -Wpedantic Geometry-Tool-Project.cpp -o geometry
@@ -10,27 +12,44 @@ c++ -std=c++17 -Wall -Wextra -Wpedantic Geometry-Tool-Project.cpp -o geometry
 ./geometry
 ```
 
-Choose `Y` at the welcome prompt. Option `11` classifies a triangle. Enter each vertex as an x-coordinate, a y-coordinate and a name. You can also pipe a complete session into the program.
+Enter `Y` at the welcome prompt and choose an operation. Enter each point as an x-coordinate, a y-coordinate and a name. Names can contain letters, digits and underscores.
+
+## Classify a triangle
+
+Option `11` reports the side lengths, area, side and angle classifications, and centroid. This shell command runs a complete session with vertices $A=(0,0)$, $B=(3,0)$ and $C=(0,4)$.
 
 ```sh
 printf 'Y 11 0 0 A 3 0 B 0 4 C N\n' | ./geometry
 ```
 
-The report for those vertices gives area `6`, sides `3, 5, 4`, type `scalene` and angle classification `right`. Use the same input with option `5` to see the medians, altitudes and perpendicular bisectors.
+The report includes the following values.
 
-## Menu
+```text
+Area: 6
+Side AB: 3
+Side BC: 5
+Side CA: 4
+Type by sides: scalene
+Type by angles: right
+Centroid: (1,1.333333)
+```
 
-| Options | Operations |
+Change `0 4 C` to `4 0 C` to see how the program handles collinear vertices. For the original triangle, change `11` to `5` to construct its medians, altitudes and perpendicular bisectors.
+
+## Menu guide
+
+| Object | Options |
 | --- | --- |
-| 1–4 | Check point membership, construct parallels and perpendiculars, intersect lines |
-| 5, 11 | Construct triangle lines or classify a triangle |
-| 6, 7, 12, 13 | Find tangents, intersect a parabola with a line or inspect its vertex and discriminant |
-| 8 | Classify a quadrilateral from four lines |
-| 9, 10 | Measure point-to-line distance or build a line through two points |
-| 0 | Exit |
+| Lines | `1` Point membership · `2` Parallel · `3` Perpendicular · `4` Intersection · `9` Point-to-line distance · `10` Line through two points |
+| Triangles | `5` Construction lines · `11` Classification and measurements |
+| Parabolas | `6` Tangents from a point on the x-axis · `7` Intersection with a line · `12` Vertex and discriminant · `13` Tangent at a point |
+| Quadrilaterals | `8` Classify a figure from four lines |
+| Session | `0` Exit |
 
-Type coefficients in the order shown by the prompts. Direct line input uses `y = ax + b`. Option `10` can construct vertical lines from points with equal x-coordinates. Parabolas use `y = ax² + bx + c`. Names are single words containing letters, digits or underscores.
+Direct line input uses $y=ax+b$. To construct a vertical line, choose `10` and enter two distinct points with the same x-coordinate. Parabola input uses $y=ax^2+bx+c$.
 
-Calculations use double precision. Most geometric comparisons treat differences smaller than `1e-6` as zero. The quadratic solver compares the discriminant with a scale-dependent rounding bound and derives the smaller root from the product of the roots to reduce cancellation.
+## Numerical checks
 
-The built-in checks return a nonzero exit status on failure. They cover line intersections, triangle degeneracy, tangent and near-miss cases, widely separated quadratic roots and invalid sets of quadrilateral sides.
+The calculator uses double precision. Most geometric comparisons treat differences below $10^{-6}$ as zero. For line–parabola intersections, the solver uses a scale-dependent bound on the discriminant and recovers the smaller root in magnitude from the product of the roots to reduce cancellation.
+
+[GitHub Actions](.github/workflows/verify.yml) compiles the program and runs `--self-test`. The 14 checks cover intersections, tangency, near misses, collinear vertices, invalid quadrilaterals, widely separated roots and number formatting. A failed check returns a nonzero exit status.
