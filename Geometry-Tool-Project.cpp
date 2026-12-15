@@ -1,11 +1,10 @@
 /**
-* Dolution to course project #3
+* Solution to course project #3
 * Introduction to Programming course
 * Faculty of Mathematics and Informatics of Sofia University
 * Winter semester 2022/2023
 *
 * @author Nikola Topalov
-* @idnumber 1MI0600248
 * @compiler VC / g++ / clang++
 *
 * <Geometry tool>
@@ -13,6 +12,7 @@
 */
 
 #include <iostream>
+#include <stdexcept>
 #include <iomanip>
 #include <cmath>
 #include <sstream>
@@ -65,16 +65,22 @@ inline double clampDouble(double value, double low, double high) {
 }
 
 inline double safeSqrt(double value) {
-    if (value < 0 && value > -EPSILON) return 0;
+    if (value < 0 && value >= -EPSILON) return 0;
     return std::sqrt(value);
 }
 
 std::string formatDouble(double value, int precision = 6) {
-    if (isZero(value)) value = 0;
     std::ostringstream oss;
+    if (value != 0 && isZero(value)) {
+        // Keep small roots and near misses visible in the report.
+        oss << std::scientific << std::setprecision(precision) << value;
+        return oss.str();
+    }
     oss << std::fixed << std::setprecision(precision) << value;
     std::string text = oss.str();
-    while (!text.empty() && text.back() == '0') text.pop_back();
+    if (text.find('.') != std::string::npos) {
+        while (!text.empty() && text.back() == '0') text.pop_back();
+    }
     if (!text.empty() && text.back() == '.') text.pop_back();
     if (text.empty() || text == "-0") text = "0";
     return text;
@@ -103,28 +109,19 @@ void printCentered(const std::string& text, char fill = ' ') {
     std::cout << "\n";
 }
 
-void clearBuffer() {
-    std::cin.clear();
-    std::cin.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
+std::string readToken(const std::string& prompt) {
+    std::cout << prompt;
+    std::string token;
+    if (!(std::cin >> token)) throw std::ios_base::failure("Could not read input.");
+    return token;
 }
-
-#ifdef _WIN32
-void clearScreen() {
-    system("cls");
-}
-#else
-void clearScreen() {
-    std::cout << "\033[2J\033[1;1H";
-}
-#endif
 
 template <typename T>
 T readInput(const std::string& prompt) {
-    T value;
     while (true) {
-        std::cout << prompt;
-        if (std::cin >> value) return value;
-        clearBuffer();
+        std::istringstream input(readToken(prompt));
+        T value;
+        if ((input >> value) && input.eof() && std::isfinite(value)) return value;
         std::cout << "Invalid input. Please try again.\n";
     }
 }
@@ -139,9 +136,7 @@ int readIntegerInRange(const std::string& prompt, int minimum, int maximum) {
 
 char readYesNo(const std::string& prompt) {
     while (true) {
-        std::cout << prompt;
-        std::string answer;
-        std::cin >> answer;
+        std::string answer = readToken(prompt);
         if (answer == "Y" || answer == "y") return 'Y';
         if (answer == "N" || answer == "n") return 'N';
         std::cout << "Please answer with Y or N.\n";
@@ -158,11 +153,8 @@ bool isNameValid(const std::string& name) {
 }
 
 std::string readName(const std::string& prompt) {
-    clearBuffer();
     while (true) {
-        std::cout << prompt;
-        std::string name;
-        std::getline(std::cin, name);
+        std::string name = readToken(prompt);
         if (isNameValid(name)) return name;
         std::cout << "Please enter a valid name. Use letters, digits, or underscore only.\n";
     }
@@ -342,8 +334,8 @@ struct Line {
         else if (areEqual(m, -1.0)) oss << "-x";
         else oss << formatDouble(m) << "x";
 
-        if (b > EPSILON) oss << "+" << formatDouble(b);
-        else if (b < -EPSILON) oss << formatDouble(b);
+        if (b > 0) oss << "+" << formatDouble(b);
+        else if (b < 0) oss << formatDouble(b);
         return oss.str();
     }
 
@@ -413,7 +405,7 @@ struct Parabola {
         };
         writeTerm(a, "x^2", true);
         writeTerm(b, "x", true);
-        if (!isZero(c) || !wrote) {
+        if (c != 0 || !wrote) {
             if (wrote && c > 0) oss << "+";
             oss << formatDouble(c);
         }
@@ -563,18 +555,22 @@ std::vector<Point> intersectLineAndParabola(const Line& line, const Parabola& pa
     double A = parabola.a;
     double B = parabola.b - m;
     double C = parabola.c - n;
-    double D = B * B - 4.0 * A * C;
-
-    if (D < -EPSILON) return result;
-    if (isZero(D)) {
+    const double fourAC = 4.0 * A * C;
+    const double D = std::fma(B, B, -fourAC);
+    // Compare the residual to rounding error in the terms being subtracted.
+    const double tolerance = 4 * std::numeric_limits<double>::epsilon() * (B * B + std::abs(fourAC));
+    if (D < -tolerance) return result;
+    if (D <= tolerance) {
         double x = -B / (2.0 * A);
         result.push_back(Point(x, line.valueAt(x), "P"));
         return result;
     }
 
-    double rootD = std::sqrt(D);
-    double x1 = (-B + rootD) / (2.0 * A);
-    double x2 = (-B - rootD) / (2.0 * A);
+    // Avoid cancellation by computing the root of larger magnitude first, then using x1*x2 = C/A.
+    const double q = -0.5 * (B + std::copysign(std::sqrt(D), B));
+    double x1 = q / A;
+    double x2 = C / q;
+    if (!std::signbit(B)) std::swap(x1, x2);
     result.push_back(Point(x1, line.valueAt(x1), "P1"));
     result.push_back(Point(x2, line.valueAt(x2), "P2"));
     return result;
@@ -593,7 +589,7 @@ std::vector<Line> tangentsFromXAxisPointToParabola(const Parabola& parabola, con
     }
 
     double discriminant = square(parabola.a * point.x) + parabola.a * parabola.b * point.x + parabola.a * parabola.c;
-    if (discriminant < -EPSILON) return result;
+    if (discriminant < 0) return result;
 
     double root = safeSqrt(discriminant);
     double tx1 = (parabola.a * point.x - root) / parabola.a;
@@ -642,7 +638,7 @@ std::string intersectionOfLines(double a, double b, double p, double q) {
 bool isTriangleIsosceles(double x1, double y1, double x2, double y2, double x3, double y3) {
     Point a(x1, y1), b(x2, y2), c(x3, y3);
     Triangle t(a, b, c);
-    return t.typeBySides() == "isosceles" || t.typeBySides() == "equilateral";
+    return !t.isDegenerate() && (t.typeBySides() == "isosceles" || t.typeBySides() == "equilateral");
 }
 
 std::string eqPerpBisector(double x1, double y1, double x2, double y2) {
@@ -710,10 +706,11 @@ bool doLinesFormQuadr(double a, double b, double p, double q, double s, double t
         }
     }
 
-    // A quadrilateral made from four lines should not have three concurrent lines.
+    // Three sides cannot be parallel or meet at the same vertex.
     for (int i = 0; i < 4; ++i) {
         for (int j = i + 1; j < 4; ++j) {
             for (int k = j + 1; k < 4; ++k) {
+                if (areParallel(lines[i], lines[j]) && areParallel(lines[i], lines[k])) return false;
                 Point firstIntersection;
                 Point secondIntersection;
                 if (intersectionOfLines(lines[i], lines[j], firstIntersection) &&
@@ -728,6 +725,7 @@ bool doLinesFormQuadr(double a, double b, double p, double q, double s, double t
 }
 
 bool isParallelogram(double a, double p, double s, double m) {
+    if (areEqual(a, p) && areEqual(a, s) && areEqual(a, m)) return false;
     return (areEqual(a, p) && areEqual(s, m)) ||
            (areEqual(a, s) && areEqual(p, m)) ||
            (areEqual(a, m) && areEqual(p, s));
@@ -884,6 +882,10 @@ void actionTangentsFromXAxisPoint() {
         std::cout << "The given point does not lie on the x-axis.\n";
         return;
     }
+    if (!parabola.isRealParabola()) {
+        std::cout << "A parabola needs a nonzero quadratic coefficient.\n";
+        return;
+    }
     std::vector<Line> tangents = tangentsFromXAxisPointToParabola(parabola, point);
     if (tangents.empty()) {
         std::cout << "There are no tangent lines from this point to the given parabola.\n";
@@ -900,6 +902,10 @@ void actionLineParabolaIntersection() {
     Parabola parabola;
     line.readSlopeIntercept("line");
     parabola.read();
+    if (!parabola.isRealParabola()) {
+        std::cout << "A parabola needs a nonzero quadratic coefficient.\n";
+        return;
+    }
     std::vector<Point> points = intersectLineAndParabola(line, parabola);
     if (points.empty()) {
         std::cout << "The line and parabola do not intersect.\n";
@@ -1034,7 +1040,7 @@ std::vector<MenuItem> createMenuItems() {
 }
 
 void executeGeometryTool() {
-    std::cout << "Welcome to the expanded Geometry Tool program!\n";
+    std::cout << "Welcome to Geometry Tool!\n";
     char proceed = readYesNo("Would you like to proceed? Y/N: ");
     if (proceed == 'N') {
         std::cout << "Thank you for visiting the program.\n";
@@ -1044,12 +1050,10 @@ void executeGeometryTool() {
     std::vector<MenuItem> menu = createMenuItems();
 
     while (true) {
-        clearScreen();
         printStartMessage();
         int choice = readIntegerInRange("Enter your choice: ", 0, 13);
         if (choice == 0) break;
 
-        clearScreen();
         auto it = std::find_if(menu.begin(), menu.end(), [choice](const MenuItem& item) {
             return item.id == choice;
         });
@@ -1066,12 +1070,12 @@ void executeGeometryTool() {
         if (again == 'N') break;
     }
 
-    clearScreen();
     std::cout << "Thank you for using the Geometry Tool.\n";
 }
 
 void assertMessage(bool condition, const std::string& message) {
-    std::cout << (condition ? "[OK] " : "[FAIL] ") << message << "\n";
+    if (!condition) throw std::runtime_error(message);
+    std::cout << "[OK] " << message << "\n";
 }
 
 void runTinySelfTestSuite() {
@@ -1091,9 +1095,45 @@ void runTinySelfTestSuite() {
     Line horizontal = Line::fromSlopeIntercept(0, 1);
     std::vector<Point> points = intersectLineAndParabola(horizontal, parabola);
     assertMessage(points.size() == 2, "Line y=1 intersects y=x^2 twice.");
+
+    assertMessage(intersectLineAndParabola(Line::horizontal(0), parabola).size() == 1,
+                  "A tangent meets the parabola once.");
+    assertMessage(intersectLineAndParabola(Line::horizontal(-2.5e-7), parabola).empty(),
+                  "A line below the vertex has no intersection.");
+    auto roots = intersectLineAndParabola(Line::horizontal(0), Parabola(1, -1e12, 1));
+    assertMessage(roots.size() == 2 && areEqual(roots[0].x * roots[1].x, 1),
+                  "The small root survives cancellation.");
+    assertMessage(!doLinesFormQuadr(0, 0, 0, 1, 0, 2, 1, 0),
+                  "Three parallel lines cannot bound a quadrilateral.");
+    assertMessage(!doLinesFormQuadr(0, 0, 0, 1, 0, 2, 0, 3),
+                  "Four parallel lines cannot bound a quadrilateral.");
+    assertMessage(doLinesFormQuadr(1, 0, 1, 2, -1, 0, -1, 2) && isRectangle(1, 1, -1, -1),
+                  "Two perpendicular pairs of parallel sides form a rectangle.");
+    assertMessage(!isTriangleIsosceles(0, 0, 1, 0, 2, 0),
+                  "Three collinear points cannot form an isosceles triangle.");
+    assertMessage(formatDouble(1e-12) != "0", "A tiny nonzero root remains visible.");
+    assertMessage(formatDouble(100, 0) == "100", "Integer formatting preserves trailing zeros.");
 }
 
-int main() {
-    geometry_tool::executeGeometryTool();
+} // namespace geometry_tool
+
+int main(int argc, char* argv[]) {
+    try {
+        if (argc == 1) {
+            geometry_tool::executeGeometryTool();
+        } else if (argc == 2 && std::string(argv[1]) == "--self-test") {
+            geometry_tool::runTinySelfTestSuite();
+        } else {
+            std::cerr << "Usage: " << argv[0] << " [--self-test]\n";
+            return 2;
+        }
+    } catch (const std::ios_base::failure& error) {
+        if (std::cin.eof()) return 0;
+        std::cerr << error.what() << '\n';
+        return 1;
+    } catch (const std::runtime_error& error) {
+        std::cerr << "[FAIL] " << error.what() << '\n';
+        return 1;
+    }
     return 0;
 }

@@ -1,0 +1,12 @@
+/geometry
+/Geometry-Tool-Project
+/a.out
+/build/
+/cmake-build-*/
+*.o
+*.obj
+*.exe
+*.pdb
+*.dSYM/
+/.vs/
+/.idea/
