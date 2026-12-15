@@ -229,7 +229,7 @@ double distanceSquared(const Point& a, const Point& b) {
 }
 
 double distance(const Point& a, const Point& b) {
-    return std::sqrt(distanceSquared(a, b));
+    return std::hypot(a.x - b.x, a.y - b.y);
 }
 
 Point midpoint(const Point& a, const Point& b) {
@@ -267,28 +267,28 @@ struct Line {
     }
 
     bool isValid() const {
-        return !isZero(A) || !isZero(B);
+        return A != 0 || B != 0;
     }
 
     bool isVertical() const {
-        return isZero(B) && !isZero(A);
+        return B == 0 && A != 0;
     }
 
     bool isHorizontal() const {
-        return isZero(A) && !isZero(B);
+        return A == 0 && B != 0;
     }
 
     bool hasSlope() const {
-        return !isZero(B);
+        return B != 0;
     }
 
     double slope() const {
-        if (isZero(B)) return std::numeric_limits<double>::infinity();
+        if (!hasSlope()) return std::numeric_limits<double>::infinity();
         return -A / B;
     }
 
     double yIntercept() const {
-        if (isZero(B)) return std::numeric_limits<double>::quiet_NaN();
+        if (!hasSlope()) return std::numeric_limits<double>::quiet_NaN();
         return -C / B;
     }
 
@@ -298,7 +298,7 @@ struct Line {
     }
 
     double valueAt(double x) const {
-        if (isZero(B)) return std::numeric_limits<double>::quiet_NaN();
+        if (!hasSlope()) return std::numeric_limits<double>::quiet_NaN();
         return (-A * x - C) / B;
     }
 
@@ -311,7 +311,7 @@ struct Line {
     }
 
     double distanceTo(const Point& p) const {
-        return std::abs(signedValueAt(p)) / std::sqrt(A * A + B * B);
+        return std::abs(signedValueAt(p)) / std::hypot(A, B);
     }
 
     std::string equation() const {
@@ -326,12 +326,12 @@ struct Line {
         double m = slope();
         double b = yIntercept();
         oss << "y=";
-        if (isZero(m)) {
+        if (m == 0) {
             oss << formatDouble(b);
             return oss.str();
         }
-        if (areEqual(m, 1.0)) oss << "x";
-        else if (areEqual(m, -1.0)) oss << "-x";
+        if (m == 1.0) oss << "x";
+        else if (m == -1.0) oss << "-x";
         else oss << formatDouble(m) << "x";
 
         if (b > 0) oss << "+" << formatDouble(b);
@@ -369,7 +369,7 @@ struct Parabola {
     Parabola(double pa, double pb, double pc, const std::string& pname = "") : a(pa), b(pb), c(pc), name(pname) {}
 
     bool isRealParabola() const {
-        return !isZero(a);
+        return a != 0;
     }
 
     double valueAt(double x) const {
@@ -385,7 +385,7 @@ struct Parabola {
     }
 
     Point vertex() const {
-        if (isZero(a)) return Point(0, c, "V");
+        if (!isRealParabola()) return Point(0, c, "V");
         double vx = -b / (2.0 * a);
         return Point(vx, valueAt(vx), "V");
     }
@@ -396,10 +396,10 @@ struct Parabola {
         oss << "y=";
         bool wrote = false;
         auto writeTerm = [&](double coefficient, const std::string& variable, bool allowOne) {
-            if (isZero(coefficient)) return;
+            if (coefficient == 0) return;
             if (wrote && coefficient > 0) oss << "+";
-            if (allowOne && areEqual(coefficient, 1.0)) oss << variable;
-            else if (allowOne && areEqual(coefficient, -1.0)) oss << "-" << variable;
+            if (allowOne && coefficient == 1.0) oss << variable;
+            else if (allowOne && coefficient == -1.0) oss << "-" << variable;
             else oss << formatDouble(coefficient) << variable;
             wrote = true;
         };
@@ -529,7 +529,10 @@ Line altitudeFromThirdToFirstSecond(const Point& first, const Point& second, con
 Line tangentToParabolaAtPoint(const Parabola& parabola, const Point& point, bool& success) {
     success = false;
     if (!parabola.isRealParabola()) return Line();
-    if (!isZero(parabola.valueAt(point.x) - point.y)) return Line();
+    const double scale = std::abs(parabola.a * point.x * point.x) +
+                         std::abs(parabola.b * point.x) + std::abs(parabola.c) + std::abs(point.y);
+    if (std::abs(parabola.valueAt(point.x) - point.y) >
+        4 * std::numeric_limits<double>::epsilon() * scale) return Line();
     success = true;
     double m = parabola.derivativeAt(point.x);
     return Line::fromSlopeIntercept(m, point.y - m * point.x, "tangent");
@@ -578,33 +581,17 @@ std::vector<Point> intersectLineAndParabola(const Line& line, const Parabola& pa
 
 std::vector<Line> tangentsFromXAxisPointToParabola(const Parabola& parabola, const Point& point) {
     std::vector<Line> result;
-    if (!isZero(point.y) || !parabola.isRealParabola()) return result;
+    if (point.y != 0 || !parabola.isRealParabola()) return result;
 
-    double value = parabola.valueAt(point.x);
-    if (isZero(value)) {
-        bool ok = false;
-        Line tangent = tangentToParabolaAtPoint(parabola, point, ok);
-        if (ok) result.push_back(tangent);
-        return result;
+    // The tangent at t passes through (p, 0) exactly when
+    // a*t^2 - 2*a*p*t - (b*p + c) = 0. Reuse the stable root solver.
+    const double p = point.x;
+    const Parabola contactEquation(parabola.a, -2 * parabola.a * p,
+                                   -std::fma(parabola.b, p, parabola.c));
+    for (const auto& root : intersectLineAndParabola(Line::horizontal(0), contactEquation)) {
+        const double slope = parabola.derivativeAt(root.x);
+        result.push_back(Line::fromSlopeIntercept(slope, -p * slope, "tangent"));
     }
-
-    double discriminant = square(parabola.a * point.x) + parabola.a * parabola.b * point.x + parabola.a * parabola.c;
-    if (discriminant < 0) return result;
-
-    double root = safeSqrt(discriminant);
-    double tx1 = (parabola.a * point.x - root) / parabola.a;
-    double tx2 = (parabola.a * point.x + root) / parabola.a;
-
-    Point t1(tx1, parabola.valueAt(tx1), "T1");
-    Point t2(tx2, parabola.valueAt(tx2), "T2");
-
-    bool ok1 = false;
-    bool ok2 = false;
-    Line l1 = tangentToParabolaAtPoint(parabola, t1, ok1);
-    Line l2 = tangentToParabolaAtPoint(parabola, t2, ok2);
-
-    if (ok1) result.push_back(l1);
-    if (ok2 && !areParallel(l1, l2)) result.push_back(l2);
     return result;
 }
 
@@ -878,7 +865,7 @@ void actionTangentsFromXAxisPoint() {
     Parabola parabola;
     point.read("point on x-axis");
     parabola.read();
-    if (!isZero(point.y)) {
+    if (point.y != 0) {
         std::cout << "The given point does not lie on the x-axis.\n";
         return;
     }
@@ -956,7 +943,7 @@ void actionLineThroughTwoPoints() {
     Point second;
     first.read("first point");
     second.read("second point");
-    if (distance(first, second) < EPSILON) {
+    if (first.x == second.x && first.y == second.y) {
         std::cout << "The two points are identical. Infinitely many lines pass through them.\n";
         return;
     }
@@ -1100,6 +1087,20 @@ void runTinySelfTestSuite() {
                   "A tangent meets the parabola once.");
     assertMessage(intersectLineAndParabola(Line::horizontal(-2.5e-7), parabola).empty(),
                   "A line below the vertex has no intersection.");
+    assertMessage(tangentsFromXAxisPointToParabola(Parabola(1, 0, -2.5e-7), a).empty(),
+                  "A point just above the vertex has no real tangents.");
+    auto tangents = tangentsFromXAxisPointToParabola(Parabola(1, 0, 2.5e-7), a);
+    assertMessage(tangents.size() == 2 && areEqual(tangents[0].slope() * tangents[1].slope() * 1e6, -1),
+                  "A point just below the vertex has two tangents.");
+    assertMessage(tangentsFromXAxisPointToParabola(Parabola(1, 0, -1), Point(1, 0)).size() == 1,
+                  "A point on the parabola gives one tangent.");
+    bool onCurve = false;
+    tangentToParabolaAtPoint(Parabola(1, 0, -2.5e-7), a, onCurve);
+    assertMessage(!onCurve, "A near miss cannot supply a point of tangency.");
+    assertMessage(Line::throughTwoPoints(a, Point(8e-7, 8e-7)).equation() == "y=x",
+                  "A short diagonal still defines a finite slope.");
+    assertMessage(intersectLineAndParabola(horizontal, Parabola(1e-8, 0, 0)).size() == 2,
+                  "A nonzero quadratic term remains a parabola at small scales.");
     auto roots = intersectLineAndParabola(Line::horizontal(0), Parabola(1, -1e12, 1));
     assertMessage(roots.size() == 2 && areEqual(roots[0].x * roots[1].x, 1),
                   "The small root survives cancellation.");
