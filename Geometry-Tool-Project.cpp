@@ -38,6 +38,21 @@ inline bool areEqual(double first, double second) {
     return isZero(first - second);
 }
 
+// Scale the roundoff allowance to the terms being compared. A fixed absolute
+// tolerance would classify a small valid triangle as a straight line.
+inline bool matchesWithinRoundoff(long double a, long double b) {
+    constexpr long double tolerance = 8 * std::numeric_limits<double>::epsilon();
+    return std::abs(a - b) <= tolerance * std::max(std::abs(a), std::abs(b));
+}
+
+inline double checkedDouble(long double value) {
+    if (!std::isfinite(value) || std::abs(value) > std::numeric_limits<double>::max() ||
+        (value != 0 && static_cast<double>(value) == 0)) {
+        throw std::range_error("Result out of range. Rescale your coordinates.");
+    }
+    return static_cast<double>(value);
+}
+
 inline bool isLess(double first, double second) {
     return first < second - EPSILON;
 }
@@ -71,7 +86,8 @@ inline double safeSqrt(double value) {
 
 std::string formatDouble(double value, int precision = 6) {
     std::ostringstream oss;
-    if (value != 0 && isZero(value)) {
+    if (!std::isfinite(value)) throw std::range_error("Result out of range. Rescale your coordinates.");
+    if (value != 0 && (isZero(value) || std::abs(value) >= 1e12)) {
         // Keep small roots and near misses visible in the report.
         oss << std::scientific << std::setprecision(precision) << value;
         return oss.str();
@@ -119,9 +135,13 @@ std::string readToken(const std::string& prompt) {
 template <typename T>
 T readInput(const std::string& prompt) {
     while (true) {
-        std::istringstream input(readToken(prompt));
+        const std::string token = readToken(prompt);
+        std::istringstream input(token);
         T value;
-        if ((input >> value) && input.eof() && std::isfinite(value)) return value;
+        if ((input >> value) && input.eof() && std::isfinite(value)) {
+            // Some libraries silently round a tiny nonzero significand to zero.
+            if (value != 0 || token.find_first_of("123456789") >= token.find_first_of("eE")) return value;
+        }
         std::cout << "Invalid input. Please try again.\n";
     }
 }
@@ -262,7 +282,8 @@ struct Line {
     static Line throughTwoPoints(const Point& p, const Point& q, const std::string& lineName = "") {
         double a = p.y - q.y;
         double b = q.x - p.x;
-        double c = p.x * q.y - q.x * p.y;
+        // Use the edge differences above, avoiding two large, nearly equal products.
+        double c = checkedDouble(-static_cast<long double>(a) * p.x - static_cast<long double>(b) * p.y);
         return Line(a, b, c, lineName);
     }
 
@@ -307,7 +328,11 @@ struct Line {
     }
 
     bool contains(const Point& p) const {
-        return isZero(signedValueAt(p));
+        if (!isValid()) return false;
+        const long double x = static_cast<long double>(A) * p.x;
+        const long double y = static_cast<long double>(B) * p.y;
+        const long double scale = std::max({std::abs(x), std::abs(y), std::abs(static_cast<long double>(C))});
+        return std::abs(x + y + C) <= 8 * std::numeric_limits<double>::epsilon() * scale;
     }
 
     double distanceTo(const Point& p) const {
@@ -436,16 +461,22 @@ struct Triangle {
         c.read("third vertex");
     }
 
-    double signedDoubleArea() const {
-        return a.x * (b.y - c.y) + b.x * (c.y - a.y) + c.x * (a.y - b.y);
+    long double signedDoubleArea() const {
+        const long double dx = static_cast<long double>(b.x) - a.x;
+        const long double dy = static_cast<long double>(b.y) - a.y;
+        const long double ex = static_cast<long double>(c.x) - a.x;
+        const long double ey = static_cast<long double>(c.y) - a.y;
+        const long double first = dx * ey;
+        const long double second = dy * ex;
+        return matchesWithinRoundoff(first, second) ? 0 : first - second;
     }
 
     double area() const {
-        return std::abs(signedDoubleArea()) / 2.0;
+        return checkedDouble(std::abs(signedDoubleArea()) / 2);
     }
 
     bool isDegenerate() const {
-        return isZero(signedDoubleArea());
+        return signedDoubleArea() == 0;
     }
 
     double sideAB() const { return distance(a, b); }
@@ -460,28 +491,36 @@ struct Triangle {
         double ab = sideAB();
         double bc = sideBC();
         double ca = sideCA();
-        if (areEqual(ab, bc) && areEqual(bc, ca)) return "equilateral";
-        if (areEqual(ab, bc) || areEqual(bc, ca) || areEqual(ca, ab)) return "isosceles";
+        if (matchesWithinRoundoff(ab, bc) && matchesWithinRoundoff(bc, ca)) return "equilateral";
+        if (matchesWithinRoundoff(ab, bc) || matchesWithinRoundoff(bc, ca) ||
+            matchesWithinRoundoff(ca, ab)) return "isosceles";
         return "scalene";
     }
 
     std::string typeByAngles() const {
-        std::vector<double> sides = { sideAB(), sideBC(), sideCA() };
-        std::sort(sides.begin(), sides.end());
-        double lhs = square(sides[0]) + square(sides[1]);
-        double rhs = square(sides[2]);
-        if (areEqual(lhs, rhs)) return "right";
-        if (lhs > rhs) return "acute";
-        return "obtuse";
+        // Test the signs of the three dot products directly. Squaring rounded
+        // side lengths can turn a large right triangle into an acute one.
+        auto angleSign = [](const Point& origin, const Point& u, const Point& v) {
+            const long double dx = static_cast<long double>(u.x) - origin.x;
+            const long double dy = static_cast<long double>(u.y) - origin.y;
+            const long double xx = dx * (static_cast<long double>(v.x) - origin.x);
+            const long double yy = dy * (static_cast<long double>(v.y) - origin.y);
+            if (matchesWithinRoundoff(xx, -yy)) return 0;
+            return xx + yy < 0 ? -1 : 1;
+        };
+        const int least = std::min({angleSign(a, b, c), angleSign(b, a, c), angleSign(c, a, b)});
+        return least < 0 ? "obtuse" : least == 0 ? "right" : "acute";
     }
 };
 
 bool areParallel(const Line& first, const Line& second) {
-    return isZero(first.A * second.B - second.A * first.B);
+    return matchesWithinRoundoff(static_cast<long double>(first.A) * second.B,
+                                 static_cast<long double>(second.A) * first.B);
 }
 
 bool arePerpendicular(const Line& first, const Line& second) {
-    return isZero(first.A * second.A + first.B * second.B);
+    return matchesWithinRoundoff(static_cast<long double>(first.A) * second.A,
+                                 -static_cast<long double>(first.B) * second.B);
 }
 
 Line parallelThroughPoint(const Line& line, const Point& point, const std::string& name = "") {
@@ -499,16 +538,19 @@ Line perpendicularThroughPoint(const Line& line, const Point& point, const std::
 }
 
 bool intersectionOfLines(const Line& first, const Line& second, Point& result) {
-    double det = first.A * second.B - second.A * first.B;
-    if (isZero(det)) return false;
-    result.x = (first.B * second.C - second.B * first.C) / det;
-    result.y = (second.A * first.C - first.A * second.C) / det;
+    if (areParallel(first, second)) return false;
+    const long double det = static_cast<long double>(first.A) * second.B -
+                            static_cast<long double>(second.A) * first.B;
+    result.x = checkedDouble((static_cast<long double>(first.B) * second.C -
+                              static_cast<long double>(second.B) * first.C) / det);
+    result.y = checkedDouble((static_cast<long double>(second.A) * first.C -
+                              static_cast<long double>(first.A) * second.C) / det);
     result.name = "I";
     return true;
 }
 
 bool areCollinear(const Point& a, const Point& b, const Point& c) {
-    return isZero(a.x * (b.y - c.y) + b.x * (c.y - a.y) + c.x * (a.y - b.y));
+    return Triangle(a, b, c).isDegenerate();
 }
 
 Line perpendicularBisector(const Point& first, const Point& second, const std::string& name = "") {
@@ -555,24 +597,30 @@ std::vector<Point> intersectLineAndParabola(const Line& line, const Parabola& pa
 
     double m = line.slope();
     double n = line.yIntercept();
-    double A = parabola.a;
-    double B = parabola.b - m;
-    double C = parabola.c - n;
-    const double fourAC = 4.0 * A * C;
-    const double D = std::fma(B, B, -fourAC);
+    // Scale before squaring. A common factor such as 1e-200 or 1e200
+    // must not change the root count through underflow or overflow.
+    long double A = parabola.a;
+    long double B = static_cast<long double>(parabola.b) - m;
+    long double C = static_cast<long double>(parabola.c) - n;
+    const long double scale = std::max({std::abs(A), std::abs(B), std::abs(C)});
+    A /= scale;
+    B /= scale;
+    C /= scale;
+    const long double fourAC = 4 * A * C;
+    const long double D = std::fma(B, B, -fourAC);
     // Compare the residual to rounding error in the terms being subtracted.
-    const double tolerance = 4 * std::numeric_limits<double>::epsilon() * (B * B + std::abs(fourAC));
+    const long double tolerance = 4 * std::numeric_limits<double>::epsilon() * (B * B + std::abs(fourAC));
     if (D < -tolerance) return result;
     if (D <= tolerance) {
-        double x = -B / (2.0 * A);
+        double x = checkedDouble(-B / (2 * A));
         result.push_back(Point(x, line.valueAt(x), "P"));
         return result;
     }
 
     // Avoid cancellation by computing the root of larger magnitude first, then using x1*x2 = C/A.
-    const double q = -0.5 * (B + std::copysign(std::sqrt(D), B));
-    double x1 = q / A;
-    double x2 = C / q;
+    const long double q = -0.5L * (B + std::copysign(std::sqrt(D), B));
+    double x1 = checkedDouble(q / A);
+    double x2 = checkedDouble(C / q);
     if (!std::signbit(B)) std::swap(x1, x2);
     result.push_back(Point(x1, line.valueAt(x1), "P1"));
     result.push_back(Point(x2, line.valueAt(x2), "P2"));
@@ -687,7 +735,7 @@ bool doLinesFormQuadr(double a, double b, double p, double q, double s, double t
     std::vector<Line> lines = { l1, l2, l3, l4 };
     for (int i = 0; i < 4; ++i) {
         for (int j = i + 1; j < 4; ++j) {
-            if (areParallel(lines[i], lines[j]) && areEqual(lines[i].yIntercept(), lines[j].yIntercept())) {
+            if (areParallel(lines[i], lines[j]) && matchesWithinRoundoff(lines[i].yIntercept(), lines[j].yIntercept())) {
                 return false;
             }
         }
@@ -712,10 +760,10 @@ bool doLinesFormQuadr(double a, double b, double p, double q, double s, double t
 }
 
 bool isParallelogram(double a, double p, double s, double m) {
-    if (areEqual(a, p) && areEqual(a, s) && areEqual(a, m)) return false;
-    return (areEqual(a, p) && areEqual(s, m)) ||
-           (areEqual(a, s) && areEqual(p, m)) ||
-           (areEqual(a, m) && areEqual(p, s));
+    if (matchesWithinRoundoff(a, p) && matchesWithinRoundoff(a, s) && matchesWithinRoundoff(a, m)) return false;
+    return (matchesWithinRoundoff(a, p) && matchesWithinRoundoff(s, m)) ||
+           (matchesWithinRoundoff(a, s) && matchesWithinRoundoff(p, m)) ||
+           (matchesWithinRoundoff(a, m) && matchesWithinRoundoff(p, s));
 }
 
 bool isRectangle(double a, double p, double s, double m) {
@@ -723,7 +771,7 @@ bool isRectangle(double a, double p, double s, double m) {
     std::vector<double> slopes = { a, p, s, m };
     for (double first : slopes) {
         for (double second : slopes) {
-            if (isZero(first * second + 1.0)) return true;
+            if (matchesWithinRoundoff(static_cast<long double>(first) * second, -1.0)) return true;
         }
     }
     return false;
@@ -731,12 +779,12 @@ bool isRectangle(double a, double p, double s, double m) {
 
 bool isTrapezoid(double a, double p, double s, double m) {
     int parallelPairs = 0;
-    if (areEqual(a, p)) ++parallelPairs;
-    if (areEqual(a, s)) ++parallelPairs;
-    if (areEqual(a, m)) ++parallelPairs;
-    if (areEqual(p, s)) ++parallelPairs;
-    if (areEqual(p, m)) ++parallelPairs;
-    if (areEqual(s, m)) ++parallelPairs;
+    if (matchesWithinRoundoff(a, p)) ++parallelPairs;
+    if (matchesWithinRoundoff(a, s)) ++parallelPairs;
+    if (matchesWithinRoundoff(a, m)) ++parallelPairs;
+    if (matchesWithinRoundoff(p, s)) ++parallelPairs;
+    if (matchesWithinRoundoff(p, m)) ++parallelPairs;
+    if (matchesWithinRoundoff(s, m)) ++parallelPairs;
     return parallelPairs == 1;
 }
 
@@ -1048,7 +1096,11 @@ void executeGeometryTool() {
         if (it != menu.end()) {
             printCentered(it->title, ' ');
             printHorizontalRule();
-            it->action();
+            try {
+                it->action();
+            } catch (const std::range_error& error) {
+                std::cout << error.what() << "\n";
+            }
         } else {
             std::cout << "Invalid menu choice.\n";
         }
@@ -1114,6 +1166,31 @@ void runTinySelfTestSuite() {
                   "Three collinear points cannot form an isosceles triangle.");
     assertMessage(formatDouble(1e-12) != "0", "A tiny nonzero root remains visible.");
     assertMessage(formatDouble(100, 0) == "100", "Integer formatting preserves trailing zeros.");
+
+    const Triangle micro(a, Point(3e-8, 0), Point(0, 4e-8));
+    assertMessage(!micro.isDegenerate() && matchesWithinRoundoff(micro.area(), 6e-16) &&
+                   micro.typeBySides() == "scalene" && micro.typeByAngles() == "right",
+                  "A scaled 3-4-5 triangle keeps its area and classification.");
+    assertMessage(Triangle(a, Point(1e6, 0), Point(0, 1e6)).typeByAngles() == "right",
+                  "A large right angle survives side length rounding.");
+    assertMessage(Triangle(a, Point(1, 0), Point(0.5, 1)).typeByAngles() == "acute" &&
+                  Triangle(a, Point(1, 0), Point(0.5, 0.1)).typeByAngles() == "obtuse",
+                  "Dot products distinguish acute and obtuse triangles.");
+    assertMessage(Triangle(a, Point(0.1, 0.3), Point(0.3, 0.9)).isDegenerate(),
+                  "Decimal roundoff does not invent an area.");
+    const auto shifted = Line::throughTwoPoints(Point(1e9, 1e9 + 1), Point(1e9 + 1, 1e9 + 3));
+    assertMessage(shifted.yIntercept() == -999999999, "A translated short segment keeps its intercept.");
+    const auto shallow = Line::fromSlopeIntercept(1e-7, -1e-7);
+    assertMessage(!shallow.contains(a) && intersectionOfLines(shallow, Line::horizontal(0), intersection) &&
+                  intersection.x == 1 && intersection.y == 0,
+                  "A shallow nonzero slope still crosses the x-axis.");
+    for (double scale : {1e-200, 1e200}) {
+        const auto pair = intersectLineAndParabola(Line::horizontal(0), Parabola(scale, 0, -scale));
+        assertMessage(pair.size() == 2 && pair[0].x == 1 && pair[1].x == -1,
+                      "Scaling x^2 - 1 by " + formatDouble(scale) + " preserves both roots.");
+        assertMessage(intersectLineAndParabola(Line::horizontal(0), Parabola(scale, 0, scale)).empty(),
+                      "Scaling x^2 + 1 by " + formatDouble(scale) + " cannot create a tangent.");
+    }
 }
 
 } // namespace geometry_tool

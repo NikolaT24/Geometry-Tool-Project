@@ -50,6 +50,6 @@ Direct line input uses $y=ax+b$. To construct a vertical line, choose `10` and e
 
 ## Numerical checks
 
-The calculator uses double precision. Most geometric comparisons treat differences below $10^{-6}$ as zero. Zero coefficients are distinguished from small nonzero coefficients. For line–parabola intersections and tangents from the x-axis, the solver uses a scale-dependent bound on the discriminant and recovers the smaller root in magnitude from the product of the roots to reduce cancellation.
+The calculator accepts double-precision coordinates and uses wider intermediate arithmetic where available. Triangle classification uses a translated determinant and the signs of dot products. The roundoff allowance scales with the terms in each comparison. For line–parabola intersections and tangents from the x-axis, the solver rescales the polynomial before computing its discriminant and recovers the smaller root in magnitude from the product of the roots to reduce cancellation.
 
-[GitHub Actions](.github/workflows/verify.yml) compiles the program and runs `--self-test`. The 20 checks cover intersections, tangency, near misses, collinear vertices, invalid quadrilaterals, widely separated roots and number formatting. A failed check returns a nonzero exit status.
+[GitHub Actions](.github/workflows/verify.yml) compiles the program and runs `--self-test`. The checks cover intersections, tangency, near misses, tiny and large triangles, translated lines, invalid quadrilaterals, widely separated roots and number formatting. A failed check returns a nonzero exit status.
