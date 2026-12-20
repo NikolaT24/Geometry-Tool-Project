@@ -16,7 +16,7 @@ Enter `Y` at the welcome prompt and choose an operation. Enter each point as an 
 
 ## Classify a triangle
 
-Option `11` reports the side lengths, area, side and angle classifications, and centroid. This shell command runs a complete session with vertices $A=(0,0)$, $B=(3,0)$ and $C=(0,4)$.
+Option `11` reports the side lengths, area, side and angle classifications, and centroid. This shell command runs a complete session with vertices **A = (0, 0)**, **B = (3, 0)** and **C = (0, 4)**.
 
 ```sh
 printf 'Y 11 0 0 A 3 0 B 0 4 C N\n' | ./geometry
@@ -46,7 +46,7 @@ Change `0 4 C` to `4 0 C` to see how the program handles collinear vertices. For
 | Quadrilaterals | `8` Classify a figure from four lines |
 | Session | `0` Exit |
 
-Direct line input uses $y=ax+b$. To construct a vertical line, choose `10` and enter two distinct points with the same x-coordinate. Parabola input uses $y=ax^2+bx+c$.
+Direct line input uses **y = ax + b**. To construct a vertical line, choose `10` and enter two distinct points with the same x-coordinate. Parabola input uses **y = ax² + bx + c**.
 
 ## Numerical checks
 
