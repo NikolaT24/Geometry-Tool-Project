@@ -336,7 +336,15 @@ struct Line {
     }
 
     double distanceTo(const Point& p) const {
-        return std::abs(signedValueAt(p)) / std::hypot(A, B);
+        // Scale by a power of two to avoid overflowing A*x or B*y without
+        // rounding each coefficient independently before cancellation.
+        int exponent;
+        std::frexp(std::max(std::abs(A), std::abs(B)), &exponent);
+        auto scaled = [exponent](double value) {
+            return std::ldexp(static_cast<long double>(value), -exponent);
+        };
+        const auto a = scaled(A), b = scaled(B);
+        return checkedDouble(std::abs(a * p.x + b * p.y + scaled(C)) / std::hypot(a, b));
     }
 
     std::string equation() const {
@@ -1124,6 +1132,17 @@ void runTinySelfTestSuite() {
     bool hasIntersection = intersectionOfLines(l1, l2, intersection);
     assertMessage(hasIntersection, "Two non-parallel lines intersect.");
     assertMessage(areEqual(intersection.x, 1.0) && areEqual(intersection.y, 1.0), "Intersection is (1,1).");
+
+    const auto steep = Line::fromSlopeIntercept(1e308, -1e308);
+    assertMessage(areEqual(steep.distanceTo(Point(2, 0)), 1.0),
+                  "A steep line has a finite distance even when slope times x overflows.");
+    assertMessage(steep.distanceTo(Point(1, 0)) == 0,
+                  "A point on the steep line has zero distance.");
+    for (double scale : {1e-300, 1.0, -1e307}) {
+        const Line line(3 * scale, 4 * scale, -5 * scale);
+        assertMessage(areEqual(line.distanceTo(Point(5, 5)), 6.0),
+                      "Rescaling both coefficients and the offset preserves distance.");
+    }
 
     Point a(0, 0), b(2, 0), c(1, 2);
     Triangle triangle(a, b, c);
